@@ -118,4 +118,12 @@ Todas las credenciales, tokens de API y llaves privadas fueron excluidos o reemp
 3. **Ansible:** Completar el inventario en `ansible/inventory/` y ejecutar:
    ```bash
    ansible-playbook -i inventory/hosts.ini playbooks/Networking/Estaciones/wazuh_estaciones.yml
+
+---
+
+## 5. Notas de Arquitectura Perimetral (pfSense, Suricata y Squid)
+
+* **Enrutamiento Perimetral y Remediación de Doble NAT:** El borde de red se construyó con un firewall físico **pfSense** (`10.10.10.1`) y un router interno **TP-Link** (`10.10.10.99` / `192.168.0.1`). Dada la topología física disponible en el laboratorio, se remediaron los problemas de conectividad y pérdida de visibilidad de IP origen propios del **doble NAT** mediante enrutamiento estático, reglas de *Port Forwarding* (`1514/tcp`, `1515/tcp`) y la ubicación de los sensores detrás de la traducción. *Nota de diseño: en entornos productivos es preferible evitar el doble NAT (configurando el router interno en modo Bridge/AP o enrutando puro sin NAT) para simplificar el flujo y mantener trazabilidad directa de extremo a extremo.*
+* **Inspección de Intrusiones (Suricata IDS):** Desplegado sobre la interfaz interna combinando los conjuntos de reglas de **Emerging Threats (ET Open)** y **Snort**, remitiendo eventos hacia Wazuh SIEM vía Syslog (`UDP/514`).
+* **Proxy HTTPS (`Squid Splice / Bump`) y PKI de Dos Niveles:** Configurado en modo **SSL Bump (`splice` / `bump`)** para inspeccionar tráfico cifrado y aplicar control de acceso por dominio. Para agilizar la emisión dinámica de certificados sin exponer la clave principal, se generó una jerarquía PKI local compuesta por una **CA Raíz autofirmada** y una **CA Intermedia** dedicada exclusivamente a firmar rápido los certificados generados al vuelo.
    ```
