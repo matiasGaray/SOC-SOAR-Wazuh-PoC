@@ -1,0 +1,84 @@
+
+<!-- ===================================================== -->
+<!-- PFSENSE - CUSTOM DECODERS FOR WAZUH 4.14.9            -->
+<!-- ===================================================== -->
+
+<!-- PARENT DECODER -->
+
+<decoder name="pfsense-parent">
+  <prematch type="pcre2">filterlog\[\d+\]:</prematch>
+</decoder>
+
+
+<!-- ===================================================== -->
+<!-- IPv4 TCP / UDP                                        -->
+<!-- ===================================================== -->
+
+<decoder name="pfsense-ipv4-tcpudp">
+  <parent>pfsense-parent</parent>
+  <regex type="pcre2" offset="after_parent">^(\d+),,,(\d+),([^,]+),([^,]+),([^,]+),([^,]+),4,([^,]*),([^,]*),(\d+),(\d+),(\d+),([^,]*),(\d+),([^,]+),(\d+),([^,]+),([^,]+),(\d+),(\d+)</regex>
+  <order>pfsense.rulenum,pfsense.tracker,pfsense.interface,pfsense.reason,pfsense.action,pfsense.direction,pfsense.tos,pfsense.ecn,pfsense.ttl,pfsense.ip_id,pfsense.offset,pfsense.ip_flags,pfsense.protocol_id,pfsense.protocol,pfsense.length,pfsense.src_ip,pfsense.dst_ip,pfsense.src_port,pfsense.dst_port</order>
+</decoder>
+
+
+<!-- ===================================================== -->
+<!-- IPv4 ICMP                                             -->
+<!-- ===================================================== -->
+
+<decoder name="pfsense-ipv4-icmp">
+  <parent>pfsense-parent</parent>
+  <regex type="pcre2" offset="after_parent">^(\d+),,,(\d+),([^,]+),([^,]+),([^,]+),([^,]+),4,([^,]*),([^,]*),(\d+),(\d+),(\d+),([^,]*),(\d+),icmp,\d+,([^,]+),([^,]+),([^,]+),([^,]+),([^,]+)</regex>
+  <order>pfsense.rulenum,pfsense.tracker,pfsense.interface,pfsense.reason,pfsense.action,pfsense.direction,pfsense.tos,pfsense.ecn,pfsense.ttl,pfsense.ip_id,pfsense.offset,pfsense.ip_flags,pfsense.protocol_id,pfsense.src_ip,pfsense.dst_ip,pfsense.icmp_type,pfsense.icmp_id,pfsense.icmp_seq</order>
+</decoder>
+
+
+<!-- ===================================================== -->
+<!-- IPv6 TCP / UDP                                        -->
+<!-- ===================================================== -->
+
+<decoder name="pfsense-ipv6-tcpudp">
+  <parent>pfsense-parent</parent>
+  <regex type="pcre2" offset="after_parent">^(\d+),,,(\d+),([^,]+),([^,]+),([^,]+),([^,]+),6,([^,]*),([^,]*),(\d+),(\d+),([^,]+),(\d+),([^,]+),([^,]+),(\d+),(\d+)</regex>
+  <order>pfsense.rulenum,pfsense.tracker,pfsense.interface,pfsense.reason,pfsense.action,pfsense.direction,pfsense.traffic_class,pfsense.flow_label,pfsense.hop_limit,pfsense.protocol_id,pfsense.protocol,pfsense.length,pfsense.src_ip,pfsense.dst_ip,pfsense.src_port,pfsense.dst_port</order>
+</decoder>
+
+
+<decoder name="ssh-invalid-user-closed">
+  <prematch type="pcre2">Connection closed by invalid user</prematch>
+</decoder>
+
+<!-- ===================================================== -->
+<!-- IPv6 ICMP                                             -->
+<!-- ===================================================== -->
+
+<decoder name="pfsense-ipv6-icmp">
+  <parent>pfsense-parent</parent>
+  <regex type="pcre2" offset="after_parent">^(\d+),,,(\d+),([^,]+),([^,]+),([^,]+),([^,]+),6,([^,]*),([^,]*),(\d+),58,icmp6,(\d+),([^,]+),([^,]+),([^,]+),([^,]+)</regex>
+  <order>pfsense.rulenum,pfsense.tracker,pfsense.interface,pfsense.reason,pfsense.action,pfsense.direction,pfsense.traffic_class,pfsense.flow_label,pfsense.hop_limit,pfsense.length,pfsense.src_ip,pfsense.dst_ip,pfsense.icmp_type,pfsense.icmp_code</order>
+</decoder>
+
+<!-- SQUID SYSLOG -->
+
+<decoder name="squid-syslog">
+  <prematch type="pcre2">squid\[\d+\]:</prematch>
+</decoder>
+
+<decoder name="squid-syslog-access">
+  <parent>squid-syslog</parent>
+  <regex type="pcre2" offset="after_parent">^\s*(\d+\.\d+)\s+(\d+)\s+(\d+\.\d+\.\d+\.\d+)\s+([A-Z_]+)/(\d+)\s+(\d+)\s+([A-Z]+)\s+(\S+)\s+-\s+([A-Z_]+)/(\S+)\s+(\S+)</regex>
+  <order>id,extra_data,srcip,action,status,data,protocol,url,hostname,dstip,system_name</order>
+</decoder>
+
+<!-- YARA PARENT DECODER -->
+<decoder name="yara">
+    <prematch type="pcre2">wazuh-yara: INFO - Scan result:</prematch>
+</decoder>
+
+<!-- YARA CHILD DECODER -->
+<decoder name="yara-fields">
+    <parent>yara</parent>
+    <regex type="pcre2" offset="after_parent">^\s*(\S+)\s+(.+)$</regex>
+    <order>url, extra_data</order>
+</decoder>
+
+

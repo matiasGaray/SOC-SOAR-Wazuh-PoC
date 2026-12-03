@@ -1,0 +1,543 @@
+#!/usr/bin/env python3
+
+import sys
+import json
+import urllib.request
+import urllib.error
+
+from datetime import datetime, timezone, timedelta
+
+
+# ============================================================
+# CONFIGURACIÓN
+# ============================================================
+
+TIMEZONE_AR = timezone(timedelta(hours=-3))
+
+
+# ============================================================
+# FUNCIONES AUXILIARES
+# ============================================================
+
+def get_path(data, path):
+    """
+    Obtiene un valor usando una ruta separada por puntos.
+    Ejemplo: get_path(alert, "rule.mitre.id")
+    """
+    current = data
+
+    for key in path.split("."):
+        if isinstance(current, dict):
+            current = current.get(key)
+        else:
+            return None
+
+        if current is None:
+            return None
+
+    return current
+
+
+def first_value(data, paths, default=None):
+    """
+    Devuelve el primer valor disponible entre varias rutas.
+    """
+    for path in paths:
+        value = get_path(data, path)
+
+        if value is not None and value != "":
+            return value
+
+    return default
+
+
+def as_list(value):
+    """
+    Garantiza que el resultado sea una lista.
+    """
+    if value is None or value == "":
+        return []
+
+    if isinstance(value, list):
+        return value
+
+    return [value]
+
+
+def display(value, default="N/D"):
+    """
+    Convierte valores en texto para facilitar su visualización.
+    """
+    if value is None or value == "":
+        return default
+
+    if isinstance(value, list):
+        if not value:
+            return default
+        return ", ".join(str(item) for item in value)
+
+    if isinstance(value, dict):
+        return json.dumps(value, ensure_ascii=False)
+
+    return str(value)
+
+
+def format_timestamp(timestamp):
+    """
+    Convierte el timestamp de Wazuh a horario de Argentina.
+    Devuelve:
+      - timestamp original
+      - timestamp legible
+    """
+    if not timestamp:
+        return None, "N/D"
+
+    try:
+        # Wazuh suele utilizar formatos como:
+        # 2026-11-11T16:48:00.723+0000
+
+        parsed = datetime.strptime(
+            timestamp,
+            "%Y-%m-%dT%H:%M:%S.%f%z"
+        )
+
+    except ValueError:
+        try:
+            parsed = datetime.strptime(
+                timestamp,
+                "%Y-%m-%dT%H:%M:%S%z"
+            )
+        except ValueError:
+            return timestamp, str(timestamp)
+
+    argentina_time = parsed.astimezone(TIMEZONE_AR)
+
+    formatted = argentina_time.strftime(
+        "%d/%m/%Y - %H:%M:%S hs"
+    )
+
+    return timestamp, formatted
+
+
+# ============================================================
+# NORMALIZACIÓN DEL EVENTO
+# ============================================================
+
+def normalize_alert(alert):
+
+    # --------------------------------------------------------
+    # Información temporal
+    # --------------------------------------------------------
+
+    timestamp_raw, timestamp_display = format_timestamp(
+        first_value(alert, ["timestamp"])
+    )
+
+    # --------------------------------------------------------
+    # Regla Wazuh
+    # --------------------------------------------------------
+
+    severity = first_value(
+        alert,
+        ["rule.level"]
+    )
+
+    rule_id = first_value(
+        alert,
+        ["rule.id"]
+    )
+
+    rule_description = first_value(
+        alert,
+        ["rule.description"]
+    )
+
+    rule_groups = as_list(
+        first_value(alert, ["rule.groups"])
+    )
+
+    firedtimes = first_value(
+        alert,
+        ["rule.firedtimes"]
+    )
+
+    # --------------------------------------------------------
+    # MITRE ATT&CK
+    # --------------------------------------------------------
+
+    mitre_id = as_list(
+        first_value(alert, ["rule.mitre.id"])
+    )
+
+    mitre_tactic = as_list(
+        first_value(alert, ["rule.mitre.tactic"])
+    )
+
+    mitre_technique = as_list(
+        first_value(alert, ["rule.mitre.technique"])
+    )
+
+    # --------------------------------------------------------
+    # Agente y administrador Wazuh
+    # --------------------------------------------------------
+
+    agent_id = first_value(
+        alert,
+        ["agent.id"]
+    )
+
+    agent_name = first_value(
+        alert,
+        ["agent.name", "manager.name"]
+    )
+
+    agent_ip = first_value(
+        alert,
+        ["agent.ip"]
+    )
+
+    manager_name = first_value(
+        alert,
+        ["manager.name"]
+    )
+
+    # --------------------------------------------------------
+    # Información de red
+    # Compatible con distintos decoders y fuentes.
+    # --------------------------------------------------------
+
+    src_ip = first_value(
+        alert,
+        [
+            "data.srcip",
+            "data.src_ip",
+            "data.pfsense.src_ip",
+            "data.srcip"
+        ]
+    )
+
+    src_port = first_value(
+        alert,
+        [
+            "data.srcport",
+            "data.src_port",
+            "data.pfsense.src_port"
+        ]
+    )
+
+    dst_ip = first_value(
+        alert,
+        [
+            "data.dstip",
+            "data.dst_ip",
+            "data.dest_ip",
+            "data.pfsense.dst_ip"
+        ]
+    )
+
+    dst_port = first_value(
+        alert,
+        [
+            "data.dstport",
+            "data.dst_port",
+            "data.dest_port",
+            "data.pfsense.dst_port"
+        ]
+    )
+
+    protocol = first_value(
+        alert,
+        [
+            "data.protocol",
+            "data.proto",
+            "data.pfsense.protocol"
+        ]
+    )
+
+    # --------------------------------------------------------
+    # Usuario y acción
+    # --------------------------------------------------------
+
+    username = first_value(
+        alert,
+        [
+            "data.dstuser",
+            "data.srcuser",
+            "data.user",
+            "data.username",
+            "data.uid"
+        ]
+    )
+
+    action = first_value(
+        alert,
+        [
+            "data.action",
+            "data.pfsense.action",
+            "data.status"
+        ]
+    )
+
+    # --------------------------------------------------------
+    # Clasificación y descripción del evento
+    # --------------------------------------------------------
+
+    classification = first_value(
+        alert,
+        [
+            "data.classification",
+            "data.alert.category",
+            "data.category"
+        ]
+    )
+
+    event = first_value(
+        alert,
+        [
+            "data.signature",
+            "data.alert.signature",
+            "rule.description",
+            "full_log"
+        ]
+    )
+
+    # --------------------------------------------------------
+    # Decoder y ubicación
+    # --------------------------------------------------------
+
+    decoder = first_value(
+        alert,
+        [
+            "decoder.name",
+            "decoder.parent"
+        ]
+    )
+
+    location = first_value(
+        alert,
+        ["location"]
+    )
+
+    # --------------------------------------------------------
+    # Información específica de Suricata
+    # --------------------------------------------------------
+
+    suricata_priority = first_value(
+        alert,
+        [
+            "data.priority",
+            "data.alert.severity"
+        ]
+    )
+
+    # --------------------------------------------------------
+    # Log original e identificador del evento
+    # --------------------------------------------------------
+
+    original_log = first_value(
+        alert,
+        ["full_log"]
+    )
+
+    event_id = first_value(
+        alert,
+        ["id"]
+    )
+
+    # --------------------------------------------------------
+    # Objeto normalizado
+    # --------------------------------------------------------
+
+    normalized = {
+        "schema_version": "1.1",
+
+        "timestamp": timestamp_raw,
+        "timestamp_display": timestamp_display,
+
+        "event_id": event_id,
+
+        "severity": severity,
+        "rule_id": rule_id,
+        "rule_description": rule_description,
+        "rule_groups": rule_groups,
+        "firedtimes": firedtimes,
+
+        "mitre_id": mitre_id,
+        "mitre_tactic": mitre_tactic,
+        "mitre_technique": mitre_technique,
+
+        "agent_id": agent_id,
+        "agent_name": agent_name,
+        "agent_ip": agent_ip,
+        "manager_name": manager_name,
+
+        "src_ip": src_ip,
+        "src_port": src_port,
+        "dst_ip": dst_ip,
+        "dst_port": dst_port,
+        "protocol": protocol,
+
+        "username": username,
+        "action": action,
+
+        "classification": classification,
+        "event": event,
+
+        "decoder": decoder,
+        "location": location,
+
+        "suricata_priority": suricata_priority,
+
+        "original_log": original_log
+    }
+
+    # --------------------------------------------------------
+    # Campos preparados para Telegram
+    # Evitan que los valores nulos aparezcan vacíos.
+    # --------------------------------------------------------
+
+    display_fields = [
+        "severity",
+        "rule_id",
+        "rule_description",
+        "rule_groups",
+        "mitre_id",
+        "mitre_tactic",
+        "mitre_technique",
+        "agent_name",
+        "agent_ip",
+        "src_ip",
+        "src_port",
+        "dst_ip",
+        "dst_port",
+        "protocol",
+        "username",
+        "action",
+        "classification",
+        "event",
+        "decoder",
+        "location",
+        "suricata_priority",
+        "firedtimes"
+    ]
+
+    for field in display_fields:
+        normalized[field + "_display"] = display(
+            normalized.get(field)
+        )
+
+    return normalized
+
+
+# ============================================================
+# ENVÍO A SHUFFLE
+# ============================================================
+
+def send_to_shuffle(webhook_url, payload):
+
+    body = json.dumps(payload).encode("utf-8")
+
+    request = urllib.request.Request(
+        webhook_url,
+        data=body,
+        headers={
+            "Content-Type": "application/json"
+        },
+        method="POST"
+    )
+
+    with urllib.request.urlopen(
+        request,
+        timeout=10
+    ) as response:
+
+        response.read()
+
+        if response.status not in (200, 201, 202):
+            raise RuntimeError(
+                "Shuffle respondió con HTTP "
+                + str(response.status)
+            )
+
+
+# ============================================================
+# EJECUCIÓN PRINCIPAL
+# ============================================================
+
+def main():
+
+    # Wazuh entrega:
+    # argv[1] = archivo JSON de la alerta
+    # argv[2] = API key (si corresponde)
+    # argv[3] = URL del webhook
+
+    if len(sys.argv) < 4:
+        print(
+            "Uso: custom-shuffle-normalizer "
+            "<alert_file> <api_key> <webhook_url>",
+            file=sys.stderr
+        )
+        sys.exit(1)
+
+    alert_file = sys.argv[1]
+    webhook_url = sys.argv[3]
+
+    try:
+
+        with open(
+            alert_file,
+            "r",
+            encoding="utf-8"
+        ) as file:
+
+            alert = json.load(file)
+
+        # Filtrar eventos individuales de intentos SSH fallidos.
+        # Se conserva la regla 100600 en Wazuh para correlacion.
+        rule_id = str(get_path(alert, "rule.id"))
+
+        if rule_id == "100600" or rule_id == "2502":
+            sys.exit(0)
+
+        normalized_alert = normalize_alert(alert)
+
+        send_to_shuffle(
+            webhook_url,
+            normalized_alert
+        )
+
+    except urllib.error.HTTPError as error:
+
+        print(
+            "Error HTTP al enviar alerta a Shuffle: "
+            + str(error.code)
+            + " - "
+            + str(error.reason),
+            file=sys.stderr
+        )
+
+        sys.exit(1)
+
+    except urllib.error.URLError as error:
+
+        print(
+            "Error de conexión con Shuffle: "
+            + str(error.reason),
+            file=sys.stderr
+        )
+
+        sys.exit(1)
+
+    except Exception as error:
+
+        print(
+            "Error en custom-shuffle-normalizer: "
+            + str(error),
+            file=sys.stderr
+        )
+
+        sys.exit(1)
+
+
+if __name__ == "__main__":
+    main()

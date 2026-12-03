@@ -1,0 +1,14 @@
+<!-- Suricata EVE JSON -->
+<decoder name="suricata-eve">
+    <program_name type="pcre2">^suricata</program_name>
+    <prematch type="pcre2">^\{</prematch>
+    <plugin_decoder offset="after_prematch">JSON_Decoder</plugin_decoder>
+</decoder>
+
+<!-- Suricata FAST.LOG -->
+<decoder name="suricata-fastlog">
+    <prematch type="pcre2">^\[[0-9]+:[0-9]+:[0-9]+\]</prematch>
+    <regex type="pcre2">^\[([0-9]+):([0-9]+):([0-9]+)\]\s+(.*?)\s+\[Classification:\s*(.*?)\]\s+\[Priority:\s*([0-9]+)\]\s+\{([A-Z]+)\}\s+([0-9.]+):([0-9]+)\s+->\s+([0-9.]+):([0-9]+)$</regex>
+    <order>gid,signature_id,rev,signature,classification,priority,protocol,srcip,srcport,dstip,dstport</order>
+</decoder>
+

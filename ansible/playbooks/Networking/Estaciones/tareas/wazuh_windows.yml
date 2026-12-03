@@ -1,0 +1,105 @@
+---
+- name: Comprobar, corregir e instalar Wazuh en Windows
+  ansible.builtin.raw: |
+    $ErrorActionPreference = "Stop"
+
+    try {
+        $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
+        $principal = New-Object Security.Principal.WindowsPrincipal($identity)
+        if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
+            Write-Output "ERROR_ADMIN_REQUIRED"
+            exit 20
+        }
+
+        $expectedVersion = "{{ wazuh_agent_version }}"
+        $manager = "{{ wazuh_manager }}"
+        $agentGroup = "{{ wazuh_agent_group }}"
+
+        $agentPath = "${env:ProgramFiles(x86)}\ossec-agent"
+        $agentExe = Join-Path $agentPath "wazuh-agent.exe"
+        $configFile = Join-Path $agentPath "ossec.conf"
+
+        $service = Get-Service -Name WazuhSvc -ErrorAction SilentlyContinue
+
+        if ($service -and (Test-Path $agentExe)) {
+            $installedVersion = (Get-Item $agentExe).VersionInfo.ProductVersion
+            Write-Output "VERSION_INSTALADA: $installedVersion"
+
+            if ($installedVersion -notmatch "^v?$expectedVersion(?:\.|$)") {
+                Write-Output "VERSION_DIFERENTE"
+                exit 0
+            }
+
+            if (-not (Test-Path $configFile)) {
+                throw "No existe ossec.conf en $configFile"
+            }
+
+            [xml]$config = Get-Content $configFile
+            $serverNode = $config.SelectSingleNode("/ossec_config/client/server")
+            if (-not $serverNode) {
+                throw "Estructura XML invalida en ossec.conf: falta /ossec_config/client/server"
+            }
+
+            $managerAddress = $serverNode.SelectSingleNode("address")
+            $configChanged = $false
+
+            if (-not $managerAddress) {
+                $newAddress = $config.CreateElement("address")
+                $newAddress.InnerText = $manager
+                $serverNode.PrependChild($newAddress) | Out-Null
+                $configChanged = $true
+            }
+            elseif ($managerAddress.InnerText.Trim() -ne $manager) {
+                $managerAddress.InnerText = $manager
+                $configChanged = $true
+            }
+
+            Set-Service -Name WazuhSvc -StartupType Automatic
+
+            if ($configChanged) {
+                $config.Save($configFile)
+                Restart-Service WazuhSvc
+                Write-Output "MANAGER_CORREGIDO_A_$manager"
+            }
+            elseif ((Get-Service WazuhSvc).Status -ne "Running") {
+                Start-Service WazuhSvc
+                Write-Output "SERVICIO_INICIADO"
+            }
+            else {
+                Write-Output "SERVICIO_YA_ACTIVO"
+            }
+
+            exit 0
+        }
+
+        # Instalacion limpia si no existe
+        $msi = Join-Path $env:TEMP "wazuh-agent-$expectedVersion-1.msi"
+        $url = "https://packages.wazuh.com/4.x/windows/wazuh-agent-$expectedVersion-1.msi"
+        Invoke-WebRequest -Uri $url -OutFile $msi
+
+        $arguments = "/i `"$msi`" /qn WAZUH_MANAGER=`"$manager`" WAZUH_REGISTRATION_SERVER=`"$manager`" WAZUH_AGENT_NAME=`"$env:COMPUTERNAME`" WAZUH_AGENT_GROUP=`"$agentGroup`""
+        $process = Start-Process msiexec.exe -ArgumentList $arguments -Wait -PassThru
+
+        if ($process.ExitCode -notin @(0, 3010)) {
+            throw "Error instalando Wazuh. Codigo: $($process.ExitCode)"
+        }
+
+        Set-Service -Name WazuhSvc -StartupType Automatic
+        Start-Service WazuhSvc
+        Write-Output "WAZUH_INSTALADO"
+    }
+    catch {
+        Write-Output "ERROR: $($_.Exception.Message)"
+        exit 1
+    }
+
+  register: wazuh_windows_result
+  changed_when: >
+    'WAZUH_INSTALADO' in wazuh_windows_result.stdout
+    or 'SERVICIO_INICIADO' in wazuh_windows_result.stdout
+    or 'MANAGER_CORREGIDO' in wazuh_windows_result.stdout
+  failed_when: wazuh_windows_result.rc != 0
+
+- name: Mostrar resultado Windows
+  ansible.builtin.debug:
+    var: wazuh_windows_result.stdout

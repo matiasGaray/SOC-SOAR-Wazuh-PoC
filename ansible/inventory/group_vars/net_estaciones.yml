@@ -1,0 +1,19 @@
+# ==========================================
+# CONFIGURACION WAZUH
+# ==========================================
+
+wazuh_manager_lan: "192.168.0.103"
+wazuh_manager_wan: "192.168.94.197"
+wazuh_lan_prefix: "192.168.0."
+
+wazuh_agent_version: "4.14.9"
+wazuh_agent_package_version: "4.14.9-1"
+wazuh_agent_group: "estaciones"
+
+# ==========================================
+# COMPORTAMIENTO
+# ==========================================
+
+wazuh_install_if_missing: true
+wazuh_start_if_stopped: true
+wazuh_change_existing_version: false

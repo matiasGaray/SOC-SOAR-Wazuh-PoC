@@ -1,0 +1,126 @@
+<!-- Local rules -->
+<group name="local,">
+
+  <!-- SSH -->
+  <rule id="100001" level="5">
+    <if_sid>5716</if_sid>
+    <srcip>1.1.1.1</srcip>
+    <description>sshd: authentication failed from IP 1.1.1.1.</description>
+    <group>authentication_failed,pci_dss_10.2.4,pci_dss_10.2.5,</group>
+  </rule>
+
+<!-- SSH: usuario inexistente -->
+<rule id="100600" level="10">
+    <if_sid>5710</if_sid>
+    <description>SSH: Intento de acceso con usuario inexistente desde $(srcip)</description>
+    <mitre>
+        <id>T1110.001</id>
+        <id>T1021.004</id>
+    </mitre>
+    <group>authentication_failed,ssh,invalid_user,attack,</group>
+</rule>
+
+<!-- SSH: fuerza bruta seguida de cierre de conexión -->
+<rule id="100601" level="10" frequency="8" timeframe="120" ignore="60">
+    <if_sid>5722</if_sid>
+    <if_matched_sid>100600</if_matched_sid>
+    <same_source_ip />
+    <match>Connection closed by invalid user</match>
+    <description>SSH: Posible fuerza bruta desde $(srcip), usuario $(srcuser). Multiples intentos fallidos seguidos del cierre de conexion.</description>
+    <mitre>
+        <id>T1110.001</id>
+        <id>T1021.004</id>
+    </mitre>
+    <group>authentication_failed,ssh,brute_force,attack,</group>
+</rule>
+
+<!-- SSH: acceso exitoso luego de multiples fallos -->
+<rule id="100602" level="12" frequency="3" timeframe="120">
+    <if_sid>5715</if_sid>
+    <if_matched_sid>5760</if_matched_sid>
+    <same_srcip />
+    <description>SSH: Acceso exitoso luego de multiples intentos fallidos desde $(srcip).</description>
+    <mitre>
+        <id>T1110</id>
+        <id>T1078</id>
+    </mitre>
+    <group>authentication_success,ssh,brute_force,successful_login,attack,</group>
+</rule>
+
+<!-- Suricata: alerta general -->
+<rule id="100200" level="5">
+    <decoded_as>suricata-fastlog</decoded_as>
+    <description>Suricata: $(signature) - $(srcip) -> $(dstip)</description>
+    <group>suricata,ids,network,</group>
+</rule>
+
+<!-- Suricata: prioridad 1 -->
+<rule id="100201" level="10">
+    <if_sid>100200</if_sid>
+    <field name="priority">^1$</field>
+    <description>Suricata HIGH: $(signature) - $(srcip) -> $(dstip)</description>
+    <group>suricata_alert,ids,attack,</group>
+</rule>
+
+<!-- Suricata: prioridad 2 -->
+<rule id="100202" level="7">
+    <if_sid>100200</if_sid>
+    <field name="priority">^2$</field>
+    <description>Suricata MEDIUM: $(signature) - $(srcip) -> $(dstip)</description>
+    <group>suricata_alert,ids,network,</group>
+  </rule>
+
+<rule id="100203" level="10">
+    <if_sid>100201</if_sid>
+    <match>Nmap Scripting Engine</match>
+    <description>Suricata HIGH: Nmap Scripting Engine detected - $(srcip) -> $(dstip)</description>
+    <mitre>
+        <id>T1046</id>
+    </mitre>
+    <group>suricata_alert,ids,attack,network_scan,</group>
+</rule>
+
+</group>
+
+
+<group name="squid,proxy,">
+
+  <rule id="100510" level="10">
+    <decoded_as>squid-syslog</decoded_as>
+    <action>TCP_DENIED</action>
+    <status>403</status>
+    <description>Squid: Acceso web bloqueado - $(url)</description>
+    <group>web_access_denied,proxy,</group>
+  </rule>
+
+  <!-- MULTIPLES ACCESOS BLOQUEADOS POR SQUID -->
+
+  <rule id="100511" level="12" frequency="5" timeframe="60" ignore="60">
+    <if_matched_sid>100510</if_matched_sid>
+    <same_srcip />
+    <description>Squid: Multiples intentos de acceso a sitios bloqueados desde $(srcip)</description>
+    <group>web_access_denied,proxy,multiple_attempts,</group>
+  </rule>
+
+</group>
+
+
+<group name="malware,yara,">
+
+  <rule id="100700" level="12">
+    <decoded_as>yara</decoded_as>
+    <description>YARA: Malware detected - Rule: $(url) - File: $(extra_data)</description>
+    <mitre>
+      <id>T1204</id>
+    </mitre>
+    <group>malware_detection,</group>
+  </rule>
+  
+  <rule id="100701" level="10">
+    <if_sid>554</if_sid>
+    <field name="file">^/opt/yara-lab/</field>
+    <description>FIM: Nuevo archivo detectado en directorio de análisis YARA.</description>
+    <group>yara,malware_detection,</group>
+ </rule>
+
+</group>

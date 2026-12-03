@@ -1,0 +1,198 @@
+---
+# ==========================================
+# 1. COMPROBAR INSTALACION
+# ==========================================
+
+- name: Consultar version instalada
+  ansible.builtin.command:
+    cmd: dpkg-query -W -f=${Version} wazuh-agent
+  register: wazuh_linux_version
+  changed_when: false
+  failed_when: false
+
+- name: Determinar si Wazuh esta instalado
+  ansible.builtin.set_fact:
+    wazuh_linux_installed: "{{ wazuh_linux_version.rc == 0 }}"
+
+# ==========================================
+# 2. INFORMAR VERSION EXISTENTE
+# ==========================================
+
+- name: Informar version diferente
+  ansible.builtin.debug:
+    msg: >-
+      {{ inventory_hostname }} tiene Wazuh
+      {{ wazuh_linux_version.stdout }}.
+      Version requerida: {{ wazuh_agent_package_version }}.
+      No se modificara.
+  when:
+    - wazuh_linux_installed
+    - wazuh_linux_version.stdout != wazuh_agent_package_version
+
+# ==========================================
+# 3. PREPARAR REPOSITORIO
+# ==========================================
+
+- name: Instalar dependencias
+  ansible.builtin.apt:
+    name:
+      - curl
+      - gnupg
+      - apt-transport-https
+    state: present
+    update_cache: true
+  when: not wazuh_linux_installed
+
+- name: Descargar clave GPG de Wazuh
+  ansible.builtin.get_url:
+    url: https://packages.wazuh.com/key/GPG-KEY-WAZUH
+    dest: /tmp/GPG-KEY-WAZUH
+    mode: '0644'
+  when: not wazuh_linux_installed
+
+- name: Instalar clave GPG
+  ansible.builtin.command:
+    cmd: >
+      gpg --dearmor --yes
+      --output /usr/share/keyrings/wazuh.gpg
+      /tmp/GPG-KEY-WAZUH
+  when: not wazuh_linux_installed
+  changed_when: true
+
+- name: Agregar repositorio Wazuh
+  ansible.builtin.apt_repository:
+    repo: "deb [signed-by=/usr/share/keyrings/wazuh.gpg] https://packages.wazuh.com/4.x/apt/ stable main"
+    filename: wazuh
+    state: present
+  when: not wazuh_linux_installed
+
+# ==========================================
+# 4. INSTALAR WAZUH
+# ==========================================
+
+- name: Instalar version indicada
+  ansible.builtin.apt:
+    name: "wazuh-agent={{ wazuh_agent_package_version }}"
+    state: present
+    update_cache: true
+  environment:
+    WAZUH_MANAGER: "{{ wazuh_manager }}"
+    WAZUH_REGISTRATION_SERVER: "{{ wazuh_manager }}"
+    WAZUH_AGENT_NAME: "{{ inventory_hostname }}"
+    WAZUH_AGENT_GROUP: "{{ wazuh_agent_group }}"
+  when:
+    - not wazuh_linux_installed
+    - wazuh_install_if_missing | bool
+
+# ==========================================
+# 5. VOLVER A COMPROBAR VERSION
+# ==========================================
+
+- name: Consultar version final
+  ansible.builtin.command:
+    cmd: dpkg-query -W -f=${Version} wazuh-agent
+  register: wazuh_linux_final_version
+  changed_when: false
+  failed_when: false
+
+- name: Comprobar version requerida
+  ansible.builtin.assert:
+    that:
+      - wazuh_linux_final_version.rc == 0
+      - wazuh_linux_final_version.stdout == wazuh_agent_package_version
+    fail_msg: "Wazuh no esta instalado en la version requerida."
+    success_msg: "Wazuh tiene la version correcta."
+  when: >
+    not wazuh_linux_installed
+    or wazuh_linux_version.stdout == wazuh_agent_package_version
+
+# ==========================================
+# 6. COMPROBAR Y CORREGIR MANAGER
+# ==========================================
+
+- name: Verificar existencia de ossec.conf
+  ansible.builtin.stat:
+    path: /var/ossec/etc/ossec.conf
+  register: wazuh_linux_conf_stat
+
+- name: Corregir direccion del Manager en ossec.conf si es incorrecta
+  ansible.builtin.replace:
+    path: /var/ossec/etc/ossec.conf
+    regexp: '<address>[^<]*</address>'
+    replace: '<address>{{ wazuh_manager }}</address>'
+  register: wazuh_linux_conf_fixed
+  when:
+    - wazuh_linux_final_version.rc == 0
+    - wazuh_linux_conf_stat.stat.exists
+
+- name: Validar sintaxis XML de ossec.conf
+  ansible.builtin.command:
+    cmd: /var/ossec/bin/wazuh-agentd -t
+  register: wazuh_linux_syntax
+  changed_when: false
+  when:
+    - wazuh_linux_final_version.rc == 0
+    - wazuh_linux_conf_stat.stat.exists
+
+# ==========================================
+# 7. HABILITAR, INICIAR O REINICIAR SERVICIO
+# ==========================================
+
+- name: Reiniciar Wazuh si se corrigio la configuracion
+  ansible.builtin.systemd:
+    name: wazuh-agent
+    enabled: true
+    state: restarted
+  when:
+    - wazuh_linux_conf_fixed is changed
+
+- name: Habilitar e iniciar Wazuh si esta detenido
+  ansible.builtin.systemd:
+    name: wazuh-agent
+    enabled: true
+    state: started
+  when:
+    - wazuh_linux_final_version.rc == 0
+    - wazuh_start_if_stopped | bool
+    - wazuh_linux_conf_fixed is not changed
+
+# ==========================================
+# 8. COMPROBAR REGISTRO
+# ==========================================
+
+- name: Comprobar archivo de registro
+  ansible.builtin.stat:
+    path: /var/ossec/etc/client.keys
+  register: wazuh_linux_client_keys
+  when:
+    - wazuh_linux_final_version.rc == 0
+    - wazuh_linux_conf_stat.stat.exists
+
+- name: Informar estado del registro
+  ansible.builtin.debug:
+    msg: >-
+      {% if wazuh_linux_client_keys.stat.exists and wazuh_linux_client_keys.stat.size | int > 0 %}
+      Existe el archivo local de registro del agente.
+      {% else %}
+      No se encontro un registro local valido. Revisar enrolamiento.
+      {% endif %}
+  when: wazuh_linux_client_keys is not skipped
+
+# ==========================================
+# 9. ESTADO FINAL
+# ==========================================
+
+- name: Consultar servicio
+  ansible.builtin.command:
+    cmd: systemctl is-active wazuh-agent
+  register: wazuh_linux_service
+  changed_when: false
+  failed_when: false
+  when:
+    - wazuh_linux_final_version.rc == 0
+    - wazuh_linux_conf_stat.stat.exists
+
+- name: Resultado final Linux
+  ansible.builtin.debug:
+    msg: "{{ inventory_hostname }} - Wazuh: {{ wazuh_linux_service.stdout }}"
+  when: wazuh_linux_service is not skipped

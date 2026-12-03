@@ -1,0 +1,23 @@
+# Secretos y variables de entorno reales
+.env
+.env.*
+!.env.example
+*SECRETOS*
+*secret*
+*credentials*
+
+# Certificados y llaves privadas
+*.pem
+*.key
+*.crt
+*.csr
+
+# Inventarios reales de Ansible con datos sensibles
+ansible/inventory/hosts.ini
+ansible/inventory/host_vars/*.yml
+!ansible/inventory/host_vars/*.example.yml
+
+# Logs, backups y bases de datos
+*.log
+*.backup
+shuffle-database/

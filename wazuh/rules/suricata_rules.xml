@@ -1,0 +1,27 @@
+<group name="ids,suricata,">
+
+  <!-- Suricata prioridad alta -->
+  <rule id="100500" level="12">
+    <if_sid>86601</if_sid>
+    <field name="alert.severity">^1$</field>
+    <description>Suricata HIGH: $(alert.signature) - $(src_ip) -> $(dest_ip)</description>
+    <group>suricata_alert,network_scan,</group>
+  </rule>
+
+  <!-- Suricata prioridad media -->
+  <rule id="100501" level="10">
+    <if_sid>86601</if_sid>
+    <field name="alert.severity">^2$</field>
+    <description>Suricata MEDIUM: $(alert.signature) - $(src_ip) -> $(dest_ip)</description>
+    <group>suricata_alert,</group>
+  </rule>
+
+  <!-- Suricata prioridad baja -->
+  <rule id="100502" level="7">
+    <if_sid>86601</if_sid>
+    <field name="alert.severity">^3$</field>
+    <description>Suricata LOW: $(alert.signature) - $(src_ip) -> $(dest_ip)</description>
+    <group>suricata_alert,</group>
+  </rule>
+
+</group>

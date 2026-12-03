@@ -1,0 +1,90 @@
+---
+# ==========================================
+# FASE 1: DETECCION DE SO Y RED
+# ==========================================
+
+- name: Detectar sistemas operativos y red
+  hosts: net_estaciones
+  gather_facts: true
+
+  tasks:
+    - name: Determinar IP del Wazuh Manager segun subred del equipo
+      ansible.builtin.set_fact:
+        wazuh_manager: >-
+          {{
+            wazuh_manager_lan
+            if (ansible_facts.all_ipv4_addresses | default([]) | select('match', '^' + (wazuh_lan_prefix | regex_escape)) | list | length > 0)
+            else wazuh_manager_wan
+          }}
+
+    - name: Mostrar informacion del equipo y Manager asignado
+      ansible.builtin.debug:
+        msg:
+          - "Equipo: {{ inventory_hostname }} ({{ ansible_facts.default_ipv4.address | default('N/A') }})"
+          - "Sistema: {{ ansible_facts.system }} - {{ ansible_facts.distribution | default('N/A') }}"
+          - "Manager asignado: {{ wazuh_manager }}"
+
+    - name: Clasificar Windows
+      ansible.builtin.group_by:
+        key: wazuh_windows
+      when: ansible_facts.system == "Win32NT"
+
+    - name: Clasificar Linux Debian Ubuntu Mint
+      ansible.builtin.group_by:
+        key: wazuh_linux
+      when:
+        - ansible_facts.system == "Linux"
+        - ansible_facts.os_family == "Debian"
+        - ansible_facts.distribution in ["Debian", "Ubuntu", "Linux Mint"]
+
+    - name: Clasificar sistemas no contemplados
+      ansible.builtin.group_by:
+        key: wazuh_no_soportado
+      when: >
+        not (
+          ansible_facts.system == "Win32NT"
+          or
+          (
+            ansible_facts.system == "Linux"
+            and ansible_facts.os_family == "Debian"
+            and ansible_facts.distribution in ["Debian", "Ubuntu", "Linux Mint"]
+          )
+        )
+
+# ==========================================
+# FASE 2: WINDOWS
+# ==========================================
+
+- name: Gestionar agentes Windows
+  hosts: wazuh_windows
+  gather_facts: false
+
+  tasks:
+    - name: Ejecutar tareas Windows
+      ansible.builtin.import_tasks: tareas/wazuh_windows.yml
+
+# ==========================================
+# FASE 3: LINUX
+# ==========================================
+
+- name: Gestionar agentes Linux
+  hosts: wazuh_linux
+  become: true
+  gather_facts: false
+
+  tasks:
+    - name: Ejecutar tareas Linux
+      ansible.builtin.import_tasks: tareas/wazuh_linux.yml
+
+# ==========================================
+# FASE 4: SISTEMAS NO SOPORTADOS
+# ==========================================
+
+- name: Informar sistemas no soportados
+  hosts: wazuh_no_soportado
+  gather_facts: false
+
+  tasks:
+    - name: Informar
+      ansible.builtin.debug:
+        msg: "Sistema operativo no contemplado en {{ inventory_hostname }}"
