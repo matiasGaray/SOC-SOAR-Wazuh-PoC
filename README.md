@@ -8,11 +8,10 @@ El proyecto abarca desde la visibilidad perimetral y detección en *endpoints* h
 
 ## 1. Arquitectura y Topología de Red
 
-La infraestructura segmenta el tráfico en tres redes diferenciadas para aislar los sensores perimetrales, el enlace de tránsito y el núcleo virtualizado sobre **Proxmox VE**:
+La infraestructura segmenta el tráfico en dos redes diferenciadas mediante un único salto de enrutamiento/NAT en **pfSense**, separando el entorno externo del núcleo virtualizado sobre **Proxmox VE**:
 
-* **Segmento Externo / WAN (`192.168.94.0/24`):** Simula el entorno externo y aloja *endpoints* remotos que reportan telemetría atravesando el firewall perimetral mediante redirección de puertos (*Port Forwarding* `TCP/1514` y `TCP/1515`).
-* **Enlace de Tránsito (`10.10.10.0/24`):** Subred punto a punto entre la interfaz LAN de **pfSense** (`10.10.10.1`) y la interfaz WAN del router interno (`10.10.10.99`).
-* **Red Interna SOC (`192.168.0.0/24`):** Segmento protegido detrás del router interno (`192.168.0.1`) que aloja el hipervisor Proxmox VE, los servidores SIEM/SOAR, el nodo de control Ansible y la estación de administración.
+- **Segmento Externo / WAN (`192.168.94.0/24`):** Simula el entorno externo y aloja *endpoints* / agentes remotos que reportan telemetría atravesando el firewall perimetral (`192.168.94.X`) mediante redirección de puertos (*Port Forwarding* `TCP/1514` y `TCP/1515`).
+- **Red Interna SOC / LAN (`192.168.0.0/24`):** Segmento protegido directamente detrás de la interfaz LAN de **pfSense** (`192.168.0.1`), conmutado en Capa 2 hacia el hipervisor Proxmox VE (servidores SIEM/SOAR y nodo de control Ansible), la estación de administración y el futuro nodo de captura pasiva (`SV SPAN .PCAP`).
 
 ![Topología de Red](docs/img/topologia_red.jpg)
 
@@ -20,13 +19,14 @@ La infraestructura segmenta el tráfico en tres redes diferenciadas para aislar 
 
 | Nodo / Host | Plataforma / SO | Rol en la Arquitectura | Dirección IP | Puertos y Protocolos Clave |
 | :--- | :--- | :--- | :--- | :--- |
-| **pfSense** | FreeBSD / pfSense | Firewall perimetral, Suricata IDS y Squid Proxy | `192.168.94.197` (WAN)<br>`10.10.10.1` (LAN) | Salida Syslog `514/udp` hacia Wazuh;<br>NAT `1514/tcp`, `1515/tcp` hacia `192.168.0.103` |
-| **Router Interno** | TP-Link `tl-wr850n` | Enrutamiento inter-red hacia el núcleo SOC | `10.10.10.99` (WAN)<br>`192.168.0.1` (LAN) | Enrutamiento estático hacia `192.168.0.0/24` |
+| **pfSense** | FreeBSD / pfSense | Firewall perimetral, gateway LAN, Suricata IDS y Squid Proxy | `192.168.94.X` (WAN)<br>`192.168.0.1` (LAN) | Salida Syslog `514/udp` hacia Wazuh;<br>NAT `1514/tcp`, `1515/tcp` hacia `192.168.0.103` |
+| **Switch LAN** | Conmutación Capa 2 | Interconexión interna de la red SOC (sin NAT) | — | Conmutación Ethernet / *Port Mirroring* (SPAN) |
 | **proxmox** | Debian / Proxmox VE | Hipervisor Type-1 de servicios SOC | `192.168.0.101` | Consola web `8006/tcp` |
 | **wazuh-siem** | Ubuntu Server 24.04 | Wazuh Manager 4.14.9, Indexer y Filebeat | `192.168.0.103` | `1514/tcp` (Agentes), `1515/tcp` (Authd), `514/udp` (Syslog), `9200/tcp` (Indexer TLS) |
 | **shuffle-soar** | Linux + Docker | Motor SOAR Shuffle (`Recepcion de alertas`) | `192.168.0.102` | `3001/tcp` (Interfaz web y Webhooks) |
 | **ansible-ctrl** | Linux Control Node | Despliegue y configuración de agentes | `192.168.0.104` | Salida `22/tcp` (SSH) / WinRM hacia hosts |
-| **PC-ADMIN** | Estación de trabajo | Operación, monitoreo y pruebas de intrusión | `192.168.0.100` | Acceso HTTPS/SSH a consolas de gestión |
+| **PC-ADMIN** | Estación de trabajo | Operación, monitoreo y pruebas de intrusión | `192.168.0.X` | Acceso HTTPS/SSH a consolas de gestión |
+| **SV SPAN .PCAP** | *(Próximamente)* | Captura pasiva de tráfico de red (`.pcap`) | — *(Escucha pasiva)* | Recepción de tráfico espejado desde puerto SPAN |
 
 ---
 
@@ -35,14 +35,14 @@ La infraestructura segmenta el tráfico en tres redes diferenciadas para aislar 
 ![Flujo Lógico SOC/SOAR](docs/img/flujo_soar.jpg)
 
 ### 2.1. Seguridad Perimetral y Telemetría (pfSense + Suricata + Squid)
-* **Filtrado de paquetes (`filterlog`):** Registro de decisiones de bloqueo y paso IPv4/IPv6 (TCP, UDP, ICMP).
-* **Suricata IDS:** Inspección profunda de paquetes sobre la interfaz LAN, exportando alertas `fast.log` y `EVE JSON` hacia Wazuh vía Syslog (`UDP/514`).
-* **Squid Proxy:** Control de acceso HTTP/HTTPS y registro de denegaciones (`TCP_DENIED / 403`).
+- **Filtrado de paquetes (`filterlog`):** Registro de decisiones de bloqueo y paso IPv4/IPv6 (TCP, UDP, ICMP).
+- **Suricata IDS:** Inspección profunda de paquetes sobre la interfaz LAN, exportando alertas `fast.log` y `EVE JSON` hacia Wazuh vía Syslog (`UDP/514`).
+- **Squid Proxy:** Control de acceso HTTP/HTTPS y registro de denegaciones (`TCP_DENIED / 403`).
 
 ### 2.2. SIEM, Correlación y Respuesta Activa (Wazuh 4.14.9)
-* **Decodificadores personalizados (PCRE2):** Parsing específico para `filterlog`, `suricata-fastlog`, `suricata-eve`, `squid-syslog` y salidas de escaneo `wazuh-yara`.
-* **Detección de malware con FIM + YARA:** Ante la creación de archivos sospechosos en `/opt/yara-lab/` (regla `100701`), Wazuh dispara automáticamente el *Active Response* `yara.sh` y escala a alerta crítica (`100700`, nivel 12) ante coincidencia positiva.
-* **Conector SOAR:** El integrador `custom-shuffle-normalizer` remite en tiempo real toda alerta con severidad `level >= 10` hacia el webhook de Shuffle.
+- **Decodificadores personalizados (PCRE2):** Parsing específico para `filterlog`, `suricata-fastlog`, `suricata-eve`, `squid-syslog` y salidas de escaneo `wazuh-yara`.
+- **Detección de malware con FIM + YARA:** Ante la creación de archivos sospechosos en `/opt/yara-lab/` (regla `100701`), Wazuh dispara automáticamente el *Active Response* `yara.sh` y escala a alerta crítica (`100700`, nivel 12) ante coincidencia positiva.
+- **Conector SOAR:** El integrador `custom-shuffle-normalizer` remite en tiempo real toda alerta con severidad `level >= 10` hacia el webhook de Shuffle.
 
 #### Matriz de Reglas Personalizadas
 
@@ -60,7 +60,6 @@ La infraestructura segmenta el tráfico en tres redes diferenciadas para aislar 
 
 ### 2.3. Orquestación Automatizada en Shuffle (`Recepcion de alertas`)
 
-
 1. **`Webhook 1` $\rightarrow$ `Shuffle Tools 1`:** Recibe el payload JSON de Wazuh y ejecuta un script de normalización en Python que estandariza campos de red, clasifica si la IP origen es pública o privada (`has_public_ip`) y adjunta contramedidas recomendadas basadas en **MITRE D3FEND**.
 2. **`Virustotal v3 1` (Enriquecimiento condicional):** Si el evento involucra una IP pública enrutable, consulta `/api/v3/ip_addresses/{ip}` para obtener detecciones maliciosas, sospechosas, ASN y país de origen. Si la IP es privada, omite la consulta sin interrumpir el flujo.
 3. **`Telegram Bot 1`:** Envía una alerta formateada en HTML al canal de operaciones del SOC con severidad, equipo afectado, flujo de red, veredicto de VirusTotal, técnica MITRE ATT&CK y defensa D3FEND.
@@ -71,7 +70,7 @@ La infraestructura segmenta el tráfico en tres redes diferenciadas para aislar 
 
 Desde el nodo de control `192.168.0.104`, el *playbook* orquestador `wazuh_estaciones.yml` automatiza la instalación y configuración idempotente de agentes en **Linux (`wazuh_linux.yml`)** y **Windows (`wazuh_windows.yml`)**:
 
-* **Detección dinámica LAN vs. WAN:** Evalúa la subred del host administrado y asigna automáticamente `<address>192.168.0.103</address>` para estaciones internas (`192.168.0.0/24`) o `<address>192.168.94.197</address>` (interfaz WAN de pfSense) para equipos en el segmento externo (`192.168.94.0/24`).
+- **Detección dinámica LAN vs. WAN:** Evalúa la subred del host administrado y asigna automáticamente `<address>192.168.0.103</address>` para estaciones internas (`192.168.0.0/24`) o `<address>192.168.94.X</address>` (IP de la interfaz WAN de pfSense) para equipos en el segmento externo (`192.168.94.0/24`).
 
 ---
 
@@ -117,12 +116,12 @@ Todas las credenciales, tokens de API y llaves privadas fueron excluidos o reemp
 3. **Ansible:** Completar el inventario en `ansible/inventory/` y ejecutar:
    ```bash
    ansible-playbook -i inventory/hosts.ini playbooks/Networking/Estaciones/wazuh_estaciones.yml
+   ```
 
 ---
 
 ## 5. Notas de Arquitectura Perimetral (pfSense, Suricata y Squid)
 
-* **Enrutamiento Perimetral y Remediación de Doble NAT:** El borde de red se construyó con un firewall físico **pfSense** (`10.10.10.1`) y un router interno **TP-Link** (`10.10.10.99` / `192.168.0.1`). Dada la topología física disponible en el laboratorio, se remediaron los problemas de conectividad y pérdida de visibilidad de IP origen propios del **doble NAT** mediante enrutamiento estático, reglas de *Port Forwarding* (`1514/tcp`, `1515/tcp`) y la ubicación de los sensores detrás de la traducción. *Nota de diseño: en entornos productivos es preferible evitar el doble NAT (configurando el router interno en modo Bridge/AP o enrutando puro sin NAT) para simplificar el flujo y mantener trazabilidad directa de extremo a extremo.*
-* **Inspección de Intrusiones (Suricata IDS):** Desplegado sobre la interfaz interna combinando los conjuntos de reglas de **Emerging Threats (ET Open)** y **Snort**, remitiendo eventos hacia Wazuh SIEM vía Syslog (`UDP/514`).
-* **Proxy HTTPS (`Squid Splice / Bump`) y PKI de Dos Niveles:** Configurado en modo **SSL Bump (`splice` / `bump`)** para inspeccionar tráfico cifrado y aplicar control de acceso por dominio. Para agilizar la emisión dinámica de certificados sin exponer la clave principal, se generó una jerarquía PKI local compuesta por una **CA Raíz autofirmada** y una **CA Intermedia** dedicada exclusivamente a firmar rápido los certificados generados al vuelo.
-   ```
+- **Enrutamiento Perimetral Simplificado (Sin Doble NAT):** El borde de red es gestionado directamente por un firewall físico **pfSense**, que actúa como único gateway y punto de NAT entre el segmento externo (`192.168.94.0/24`) y la red interna del SOC (`192.168.0.0/24`, gateway `192.168.0.1`). Al eliminar el router intermedio y el doble NAT, se simplifica el flujo de paquetes, se preserva la trazabilidad directa de las direcciones IP origen y se habilita el *Port Forwarding* directo (`1514/tcp`, `1515/tcp`) hacia Wazuh sin traducciones encadenadas.
+- **Inspección de Intrusiones (Suricata IDS):** Desplegado sobre la interfaz interna combinando los conjuntos de reglas de **Emerging Threats (ET Open)** y **Snort**, remitiendo eventos hacia Wazuh SIEM vía Syslog (`UDP/514`).
+- **Proxy HTTPS (`Squid Splice / Bump`) y PKI de Dos Niveles:** Configurado en modo **SSL Bump (`splice` / `bump`)** para inspeccionar tráfico cifrado y aplicar control de acceso por dominio. Para agilizar la emisión dinámica de certificados sin exponer la clave principal, se generó una jerarquía PKI local compuesta por una **CA Raíz autofirmada** y una **CA Intermedia** dedicada exclusivamente a firmar rápido los certificados generados al vuelo.
