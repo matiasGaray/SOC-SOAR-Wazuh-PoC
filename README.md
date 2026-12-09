@@ -60,7 +60,6 @@ La infraestructura segmenta el tráfico en tres redes diferenciadas para aislar 
 
 ### 2.3. Orquestación Automatizada en Shuffle (`Recepcion de alertas`)
 
-![Workflow en Shuffle](docs/img/workflow_shuffle.png)
 
 1. **`Webhook 1` $\rightarrow$ `Shuffle Tools 1`:** Recibe el payload JSON de Wazuh y ejecuta un script de normalización en Python que estandariza campos de red, clasifica si la IP origen es pública o privada (`has_public_ip`) y adjunta contramedidas recomendadas basadas en **MITRE D3FEND**.
 2. **`Virustotal v3 1` (Enriquecimiento condicional):** Si el evento involucra una IP pública enrutable, consulta `/api/v3/ip_addresses/{ip}` para obtener detecciones maliciosas, sospechosas, ASN y país de origen. Si la IP es privada, omite la consulta sin interrumpir el flujo.
